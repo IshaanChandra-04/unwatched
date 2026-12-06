@@ -33,3 +33,20 @@ def test_audio_path_prefers_local_media_for_archived(tmp_path):
     }
     (tmp_path / "v.mp4").touch()
     assert audio_path(tmp_path, "archived-1", posts) == tmp_path / "v.mp4"
+
+
+def test_run_transcribe_skips_a_file_it_cannot_decode_and_does_not_retry(tmp_path):
+    import json
+
+    from unwatched.transcribe import run_transcribe
+
+    (tmp_path / "meta").mkdir()
+    (tmp_path / "audio").mkdir()
+    (tmp_path / "meta" / "AAAAAAAAAAA.json").write_text('{"code": "AAAAAAAAAAA"}', encoding="utf-8")
+    (tmp_path / "audio" / "AAAAAAAAAAA.m4a").write_bytes(b"not audio at all")
+    posts = {"AAAAAAAAAAA": {"local_media": None}}
+    assert run_transcribe(tmp_path, posts, "small", "en", None) == 0
+    meta = json.loads((tmp_path / "meta" / "AAAAAAAAAAA.json").read_text(encoding="utf-8"))
+    assert "transcribe_error" in meta
+    assert not (tmp_path / "transcripts" / "AAAAAAAAAAA.txt").exists()
+    assert run_transcribe(tmp_path, posts, "small", "en", None) == 0  # not tried again
