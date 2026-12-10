@@ -4,6 +4,8 @@ import logging
 from functools import cache
 from pathlib import Path
 
+from unwatched.fetch import read_meta, update_meta
+
 log = logging.getLogger("unwatched")
 
 
@@ -28,6 +30,8 @@ def todo(work: Path, posts: dict[str, dict], only: set[str] | None) -> list[str]
             continue
         if only is None and (work / "transcripts" / f"{code}.txt").exists():
             continue
+        if only is None and read_meta(work, code).get("transcribe_error"):
+            continue  # a file whisper cannot decode; --only re-tries it on purpose
         out.append(code)
     return out
 
@@ -58,9 +62,15 @@ def run_transcribe(
     only: set[str] | None,
 ) -> int:
     (work / "transcripts").mkdir(parents=True, exist_ok=True)
-    codes = todo(work, posts, only)
-    for code in codes:
-        text = transcribe_file(audio_path(work, code, posts), model, language)
+    done = 0
+    for code in todo(work, posts, only):
+        try:
+            text = transcribe_file(audio_path(work, code, posts), model, language)
+        except Exception as e:  # one undecodable download must not stop the run
+            update_meta(work, code, transcribe_error=f"{type(e).__name__}: {e}"[-300:])
+            log.warning("transcribe %s failed: %s", code, e)
+            continue
         (work / "transcripts" / f"{code}.txt").write_text(text, encoding="utf-8")
         log.info("transcribed %s with %s (%d chars)", code, model, len(text))
-    return len(codes)
+        done += 1
+    return done
